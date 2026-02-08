@@ -6,6 +6,8 @@
 //
 
 import SwiftUI
+import AVFoundation
+import UniformTypeIdentifiers
 
 struct AudioItem: Identifiable {
     let id = UUID()
@@ -13,28 +15,24 @@ struct AudioItem: Identifiable {
     let artist: String
     let title: String
     let duration: TimeInterval
+    let fileURL: URL?
 }
 
 struct ContentView: View {
-    @State private var showStartTimeText = "06:00"
-    @State private var items: [AudioItem] = [
-        AudioItem(startTime: ContentView.time("06:00"),
-                  artist: "Nina Simone",
-                  title: "Feeling Good",
-                  duration: 2 * 60 + 54),
-        AudioItem(startTime: ContentView.time("06:03"),
-                  artist: "Daft Punk",
-                  title: "One More Time",
-                  duration: 5 * 60 + 20),
-        AudioItem(startTime: ContentView.time("06:09"),
-                  artist: "Gorillaz",
-                  title: "Clint Eastwood",
-                  duration: 5 * 60 + 40)
-    ]
+    @State private var showStartTimeText = "18:00"
+    @State private var isShowingFileImporter = false
+    @State private var items: [AudioItem] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
+                Button {
+                    isShowingFileImporter = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.bordered)
+
                 Text("Sendungsstart")
                 TextField("HH:mm", text: $showStartTimeText)
                     .textFieldStyle(.roundedBorder)
@@ -46,8 +44,12 @@ struct ContentView: View {
                     Text(Self.timeFormatter.string(from: item.startTime))
                 }
                 .width(80)
-                TableColumn("Künstler", value: \.artist)
-                TableColumn("Songtitel", value: \.title)
+                TableColumn("Künstler") { item in
+                    Text(item.artist)
+                }
+                TableColumn("Songtitel") { item in
+                    Text(item.title)
+                }
                 TableColumn("Dauer") { item in
                     Text(Self.durationFormatter.string(from: item.duration) ?? "--:--")
                 }
@@ -56,6 +58,27 @@ struct ContentView: View {
         }
         .padding(16)
         .frame(minWidth: 700, minHeight: 420)
+        .fileImporter(isPresented: $isShowingFileImporter,
+                      allowedContentTypes: [.mp3],
+                      allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                Task {
+                    let metadata = await Self.readMetadata(from: url)
+                    await MainActor.run {
+                        let newItem = AudioItem(startTime: Date(),
+                                                artist: metadata.artist,
+                                                title: metadata.title,
+                                                duration: metadata.duration,
+                                                fileURL: url)
+                        items.append(newItem)
+                    }
+                }
+            case .failure:
+                break
+            }
+        }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -74,6 +97,44 @@ struct ContentView: View {
 
     private static func time(_ value: String) -> Date {
         timeFormatter.date(from: value) ?? Date()
+    }
+
+    private static func readMetadata(from url: URL) async -> (artist: String, title: String, duration: TimeInterval) {
+        let needsAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if needsAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let asset = AVURLAsset(url: url)
+        let common = (try? await asset.load(.commonMetadata)) ?? []
+
+        let artistItem = AVMetadataItem
+            .metadataItems(from: common, withKey: AVMetadataKey.commonKeyArtist, keySpace: .common)
+            .first
+        let titleItem = AVMetadataItem
+            .metadataItems(from: common, withKey: AVMetadataKey.commonKeyTitle, keySpace: .common)
+            .first
+
+        let artist = await loadString(from: artistItem)
+        let title = await loadString(from: titleItem)
+
+        let durationTime = (try? await asset.load(.duration)) ?? .zero
+        let durationSeconds = CMTimeGetSeconds(durationTime)
+        let safeDuration = durationSeconds.isFinite ? durationSeconds : 0
+
+        return (
+            artist: (artist?.isEmpty == false) ? artist! : "Unbekannt",
+            title: (title?.isEmpty == false) ? title! : url.deletingPathExtension().lastPathComponent,
+            duration: max(0, safeDuration)
+        )
+    }
+
+    private static func loadString(from item: AVMetadataItem?) async -> String? {
+        guard let item else { return nil }
+        let value = try? await item.load(.stringValue)
+        return value?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
