@@ -18,6 +18,14 @@ struct AudioItem: Identifiable {
     let fileURL: URL?
 }
 
+struct DisplayItem: Identifiable {
+    let id: UUID
+    let startTime: Date
+    let artist: String
+    let title: String
+    let duration: TimeInterval
+}
+
 struct ContentView: View {
     @State private var showStartTimeText = "18:00"
     @State private var isShowingFileImporter = false
@@ -39,9 +47,9 @@ struct ContentView: View {
                     .frame(width: 90)
             }
 
-            Table(items) {
+            Table(displayItems) {
                 TableColumn("Startzeit") { item in
-                    Text(Self.timeFormatter.string(from: item.startTime))
+                    Text(Self.displayTimeFormatter.string(from: item.startTime))
                 }
                 .width(80)
                 TableColumn("Künstler") { item in
@@ -81,9 +89,21 @@ struct ContentView: View {
         }
     }
 
-    private static let timeFormatter: DateFormatter = {
+    private static let displayTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    private static let parseTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private static let parseTimeFormatterWithSeconds: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()
 
@@ -96,7 +116,33 @@ struct ContentView: View {
     }()
 
     private static func time(_ value: String) -> Date {
-        timeFormatter.date(from: value) ?? Date()
+        parseTimeFormatterWithSeconds.date(from: value)
+            ?? parseTimeFormatter.date(from: value)
+            ?? Date()
+    }
+
+    private var displayItems: [DisplayItem] {
+        guard let base = Self.parseTimeFormatterWithSeconds.date(from: showStartTimeText)
+            ?? Self.parseTimeFormatter.date(from: showStartTimeText) else {
+            return items.map { item in
+                DisplayItem(id: item.id,
+                            startTime: item.startTime,
+                            artist: item.artist,
+                            title: item.title,
+                            duration: item.duration)
+            }
+        }
+
+        var current = base
+        return items.map { item in
+            let output = DisplayItem(id: item.id,
+                                     startTime: current,
+                                     artist: item.artist,
+                                     title: item.title,
+                                     duration: item.duration)
+            current = current.addingTimeInterval(item.duration)
+            return output
+        }
     }
 
     private static func readMetadata(from url: URL) async -> (artist: String, title: String, duration: TimeInterval) {
