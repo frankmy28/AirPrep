@@ -45,11 +45,24 @@ private struct IconButtonStyle: ButtonStyle {
     }
 }
 
+private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate {
+    var onFinish: (() -> Void)?
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        onFinish?()
+    }
+}
+
 struct ContentView: View {
     @State private var showStartTimeText = "18:00"
     @State private var isShowingFileImporter = false
     @State private var items: [AudioItem] = []
     @State private var selection = Set<DisplayItem.ID>()
+    @State private var audioPlayer: AVAudioPlayer?
+    @State private var playingURL: URL?
+    @State private var isPlaying = false
+    @State private var nowPlayingTitle: String?
+    @State private var playerDelegate = PlayerDelegate()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -69,10 +82,39 @@ struct ContentView: View {
                 .buttonStyle(IconButtonStyle())
                 .disabled(selection.isEmpty)
 
+                Button {
+                    playSelectedItem()
+                } label: {
+                    Image(systemName: "play.fill")
+                }
+                .buttonStyle(IconButtonStyle())
+                .disabled(selection.count != 1)
+
+                Button {
+                    pausePlayback()
+                } label: {
+                    Image(systemName: "pause.fill")
+                }
+                .buttonStyle(IconButtonStyle())
+                .disabled(!isPlaying)
+
+                Button {
+                    stopPlayback()
+                } label: {
+                    Image(systemName: "stop.fill")
+                }
+                .buttonStyle(IconButtonStyle())
+                .disabled(audioPlayer == nil)
+
                 Text("Sendungsstart")
                 TextField("HH:mm", text: $showStartTimeText)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 90)
+
+                if let nowPlayingTitle {
+                    Text("Now playing: \(nowPlayingTitle)")
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Table(displayItems, selection: $selection) {
@@ -185,6 +227,60 @@ struct ContentView: View {
         guard !selection.isEmpty else { return }
         items.removeAll { selection.contains($0.id) }
         selection.removeAll()
+    }
+
+    private func playSelectedItem() {
+        guard selection.count == 1,
+              let selectedID = selection.first,
+              let item = items.first(where: { $0.id == selectedID }),
+              let url = item.fileURL else {
+            return
+        }
+
+        if let playingURL, playingURL != url {
+            url.stopAccessingSecurityScopedResource()
+        }
+
+        let needsAccess = url.startAccessingSecurityScopedResource()
+        if needsAccess {
+            playingURL = url
+        }
+
+        do {
+            audioPlayer = try AVAudioPlayer(contentsOf: url)
+            audioPlayer?.delegate = playerDelegate
+            playerDelegate.onFinish = { [weak audioPlayer] in
+                guard audioPlayer != nil else { return }
+                DispatchQueue.main.async {
+                    isPlaying = false
+                    nowPlayingTitle = nil
+                }
+            }
+            audioPlayer?.play()
+            isPlaying = true
+            nowPlayingTitle = item.title
+        } catch {
+            audioPlayer = nil
+            isPlaying = false
+            nowPlayingTitle = nil
+        }
+    }
+
+    private func pausePlayback() {
+        audioPlayer?.pause()
+        isPlaying = false
+    }
+
+    private func stopPlayback() {
+        audioPlayer?.stop()
+        audioPlayer = nil
+        isPlaying = false
+        nowPlayingTitle = nil
+
+        if let playingURL {
+            playingURL.stopAccessingSecurityScopedResource()
+        }
+        playingURL = nil
     }
 
     @ViewBuilder
