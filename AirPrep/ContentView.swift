@@ -77,17 +77,25 @@ struct ContentView: View {
 
             Table(displayItems, selection: $selection) {
                 TableColumn("Startzeit") { item in
-                    Text(Self.displayTimeFormatter.string(from: item.startTime))
+                    rowCell(item) {
+                        Text(Self.displayTimeFormatter.string(from: item.startTime))
+                    }
                 }
                 .width(80)
                 TableColumn("Künstler") { item in
-                    Text(item.artist)
+                    rowCell(item) {
+                        Text(item.artist)
+                    }
                 }
                 TableColumn("Songtitel") { item in
-                    Text(item.title)
+                    rowCell(item) {
+                        Text(item.title)
+                    }
                 }
                 TableColumn("Dauer") { item in
-                    Text(Self.durationFormatter.string(from: item.duration) ?? "--:--")
+                    rowCell(item) {
+                        Text(Self.durationFormatter.string(from: item.duration) ?? "--:--")
+                    }
                 }
                 .width(70)
             }
@@ -177,6 +185,29 @@ struct ContentView: View {
         guard !selection.isEmpty else { return }
         items.removeAll { selection.contains($0.id) }
         selection.removeAll()
+    }
+
+    @ViewBuilder
+    private func rowCell<Content: View>(_ item: DisplayItem,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .draggable(item.id.uuidString)
+            .dropDestination(for: String.self) { droppedItems, _ in
+                guard let draggedID = droppedItems.first,
+                      let fromIndex = items.firstIndex(where: { $0.id.uuidString == draggedID }),
+                      let toIndex = items.firstIndex(where: { $0.id == item.id }),
+                      fromIndex != toIndex else {
+                    return false
+                }
+
+                withAnimation(.easeInOut(duration: 0.12)) {
+                    items.move(fromOffsets: IndexSet(integer: fromIndex),
+                               toOffset: toIndex > fromIndex ? toIndex + 1 : toIndex)
+                }
+                return true
+            }
     }
 
     private static func readMetadata(from url: URL) async -> (artist: String, title: String, duration: TimeInterval) {
