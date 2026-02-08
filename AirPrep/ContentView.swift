@@ -26,10 +26,30 @@ struct DisplayItem: Identifiable {
     let duration: TimeInterval
 }
 
+private struct IconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly)
+            .frame(width: 16, height: 16, alignment: .center)
+            .padding(6)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(nsColor: .controlColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+            )
+            .foregroundStyle(.primary)
+            .opacity(configuration.isPressed ? 0.7 : 1.0)
+    }
+}
+
 struct ContentView: View {
     @State private var showStartTimeText = "18:00"
     @State private var isShowingFileImporter = false
     @State private var items: [AudioItem] = []
+    @State private var selection = Set<DisplayItem.ID>()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -39,7 +59,15 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(IconButtonStyle())
+
+                Button {
+                    deleteSelectedItems()
+                } label: {
+                    Image(systemName: "minus")
+                }
+                .buttonStyle(IconButtonStyle())
+                .disabled(selection.isEmpty)
 
                 Text("Sendungsstart")
                 TextField("HH:mm", text: $showStartTimeText)
@@ -47,7 +75,7 @@ struct ContentView: View {
                     .frame(width: 90)
             }
 
-            Table(displayItems) {
+            Table(displayItems, selection: $selection) {
                 TableColumn("Startzeit") { item in
                     Text(Self.displayTimeFormatter.string(from: item.startTime))
                 }
@@ -143,6 +171,12 @@ struct ContentView: View {
             current = current.addingTimeInterval(item.duration)
             return output
         }
+    }
+
+    private func deleteSelectedItems() {
+        guard !selection.isEmpty else { return }
+        items.removeAll { selection.contains($0.id) }
+        selection.removeAll()
     }
 
     private static func readMetadata(from url: URL) async -> (artist: String, title: String, duration: TimeInterval) {
